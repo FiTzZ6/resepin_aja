@@ -1,0 +1,41 @@
+EfficientNetB0
+Akurasi 84.79% | Loss 0.6144
+
+               precision    recall  f1-score   support
+
+bawang_bombai      0.857     0.720     0.783        25
+ bawang_merah      0.615     0.640     0.627        25
+ bawang_putih      0.647     0.880     0.746        25
+        bayam      0.941     0.667     0.780        24
+  cabai_hijau      0.905     0.950     0.927        20
+  cabai_merah      0.840     0.875     0.857        24
+  cabai_rawit      0.810     0.850     0.829        20
+  daging_ayam      0.793     0.920     0.852        25
+  daging_sapi      1.000     1.000     1.000        20
+  daun_bawang      0.783     0.720     0.750        25
+   daun_jeruk      0.781     1.000     0.877        25
+   gula_merah      0.667     0.700     0.683        20
+       jagung      1.000     0.960     0.980        25
+         jahe      0.840     0.840     0.840        25
+ kacang_hitam      1.000     1.000     1.000        25
+      keluwak      0.885     0.920     0.902        25
+ kembang_turi      0.767     0.920     0.836        25
+       kemiri      0.885     0.920     0.902        25
+      kentang      0.857     0.480     0.615        25
+       kunyit      0.864     0.760     0.809        25
+        lemon      0.909     0.800     0.851        25
+     lengkuas      0.792     0.760     0.776        25
+         madu      0.955     0.840     0.894        25
+      mentega      1.000     0.760     0.864        25
+      paprika      0.857     0.960     0.906        25
+       santan      0.727     0.960     0.828        25
+        serai      0.833     0.800     0.816        25
+        telur      0.821     0.958     0.885        24
+       terong      1.000     0.960     0.980        25
+        timun      0.893     1.000     0.943        25
+        tomat      0.900     0.750     0.818        24
+       wortel      1.000     0.880     0.936        25
+
+     accuracy                          0.848       776
+    macro avg      0.857     0.848     0.847       776
+ weighted avg      0.857     0.848     0.846       776

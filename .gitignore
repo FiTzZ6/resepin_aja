@@ -60,3 +60,6 @@ Thumbs.db
 # ========================
 /uploads/
 *.log
+
+vision_model/model/*resnet50*.keras
+vision_model/model/*efficientnetv2b0*.keras

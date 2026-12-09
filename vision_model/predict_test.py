@@ -5,6 +5,7 @@ import csv
 import numpy as np
 import tensorflow as tf
 from tensorflow.keras.models import load_model
+from tensorflow.keras.preprocessing.image import ImageDataGenerator
 
 from sklearn.metrics import (
     classification_report,
@@ -21,7 +22,7 @@ import matplotlib.pyplot as plt
 # ==========================================================
 # KONFIGURASI
 # ==========================================================
-# Model hasil train_model_norescale.py (input piksel mentah 0-255).
+# Model hasil train_tanpa_augmentasi.py (input piksel mentah 0-255).
 MODEL_PATH = "model/efficientnetb0_baru_final_tanpa_augmentasi.keras"
 CLASS_INDEX_PATH = "model/class_indices_tanpa_augmentasi.json"
 # Folder hasil bersihkan_dataset.py
@@ -31,7 +32,8 @@ BATCH_SIZE = 32
 SHOW_PLOT = True   # False kalau hanya ingin menyimpan gambar
 OUT_DIR = "model"
 
-IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp", ".gif")
+# Ekstensi yang dibaca flow_from_directory (gif TIDAK dibaca)
+IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp", ".ppm", ".tif", ".tiff")
 
 REPORT_PATH = os.path.join(OUT_DIR, "test_laporan_klasifikasi_TANPAAUGMENTASI.txt")
 CM_PATH = os.path.join(OUT_DIR, "test_confusion_matrix_TANPAAUGMENTASI.png")
@@ -83,29 +85,27 @@ IMG_SIZE = tuple(model.input_shape[1:3])
 print("Ukuran input model:", IMG_SIZE)
 
 # ==========================================================
-# DATA TEST (TANPA rescale=1./255)
+# DATA TEST (SAMA DENGAN PIPELINE TRAINING)
 # ==========================================================
-# EfficientNet Keras sudah punya lapisan Rescaling/Normalization di dalam
-# modelnya. Memberi rescale=1./255 di sini membuat input terlalu gelap
-# dan akurasi anjlok, jadi piksel dibiarkan 0-255.
-test_ds = tf.keras.utils.image_dataset_from_directory(
+# Training memakai ImageDataGenerator().flow_from_directory tanpa rescale
+# (log training: "Found 6244 images belonging to 32 classes").
+# Jadi data test HARUS dimuat dengan cara yang sama: resize 'nearest',
+# piksel 0-255. EfficientNet Keras sudah punya lapisan normalisasi sendiri.
+test_ds = ImageDataGenerator().flow_from_directory(
     TEST_DIR,
-    labels="inferred",
-    label_mode="categorical",
-    class_names=class_names,
-    image_size=IMG_SIZE,
+    target_size=IMG_SIZE,
     batch_size=BATCH_SIZE,
-    shuffle=False,  # WAJIB untuk evaluasi
+    class_mode="categorical",
+    classes=class_names,   # kunci urutan kelas sesuai JSON training
+    shuffle=False,         # WAJIB untuk evaluasi
 )
-file_paths = list(test_ds.file_paths)
+file_paths = [os.path.join(TEST_DIR, f) for f in test_ds.filenames]
+true_labels = np.asarray(test_ds.classes)
 
-true_labels = np.concatenate([np.argmax(y.numpy(), axis=1) for _, y in test_ds])
-xb, _ = next(iter(test_ds))
-print(f"Rentang piksel batch: {float(tf.reduce_min(xb)):.1f} - {float(tf.reduce_max(xb)):.1f}")
-if float(tf.reduce_max(xb)) <= 1.5:
+xb, _ = test_ds[0]
+print(f"Rentang piksel batch: {xb.min():.1f} - {xb.max():.1f}")
+if xb.max() <= 1.5:
     raise RuntimeError("Piksel terlihat sudah diskalakan ke 0-1. Hapus rescale/pembagian 255.")
-
-test_ds = test_ds.prefetch(tf.data.AUTOTUNE)
 
 # ==========================================================
 # EVALUASI DASAR

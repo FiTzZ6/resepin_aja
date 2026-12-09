@@ -104,10 +104,21 @@ class ChatbotController extends Controller
             );
         }
 
-        $response = $http->post('http://localhost:5001/predict_images');
+        try {
+            $response = $http->post('http://localhost:5001/predict_images');
+        } catch (\Exception $e) {
+            // Server Flask mati / timeout → tetap balas JSON, bukan halaman error HTML
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Server deteksi gambar tidak dapat dihubungi.',
+            ], 503);
+        }
 
         if ($response->successful()) {
-            return response()->json($response->json());
+            $json = $response->json();
+            // Kirim ambang batas ke frontend agar angka di UI sama dengan yang dipakai model
+            $json['threshold'] = $json['threshold'] ?? 45;
+            return response()->json($json);
         }
 
         return response()->json([

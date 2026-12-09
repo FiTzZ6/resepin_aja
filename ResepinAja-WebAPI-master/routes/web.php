@@ -41,6 +41,6 @@ Route::post('/chatbot', [ChatbotController::class, 'sendMessage']);
 Route::post('/chatbot/image', [ChatbotController::class, 'handleImage']);
 Route::post('/chatbot/images', [ChatbotController::class, 'predictImages']);
 
-Route::get('/rekomendasi-waktu', [HomeController::class, 'rekomendasiWaktu']);
+Route::get('/rekomendasi-waktu', [RecipeController::class, 'rekomendasiWaktu']);
 
 

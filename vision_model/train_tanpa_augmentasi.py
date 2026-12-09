@@ -27,7 +27,7 @@ from tensorflow.keras.optimizers import Adam
 
 SEED = 42
 
-#input
+#input (rumus 2.5)
 IMG_SIZE = (224, 224)
 #loss dan optimzer
 BATCH_SIZE = 32
@@ -35,6 +35,7 @@ BATCH_SIZE = 32
 EPOCHS_STAGE1 = 10
 EPOCHS_STAGE2 = 15
 
+#rumus 2.1
 LR_STAGE1 = 1e-4
 LR_STAGE2 = 1e-5
 
@@ -134,7 +135,7 @@ with open(CLASS_PATH, "w", encoding="utf-8") as f:
 # 4. MEMBANGUN MODEL EFFICIENTNETB0
 # ==========================================================
 
-# arsitektur dasar
+# arsitektur dasar (rumus 2.2 dan 2.4)
 base_model = EfficientNetB0(
     include_top=False,
     weights="imagenet",
@@ -150,6 +151,7 @@ x = base_model.output
 x = GlobalAveragePooling2D()(x)
 x = BatchNormalization()(x)
 
+#rumus 2.3
 x = Dense(
     256,
     activation="relu",
@@ -158,6 +160,7 @@ x = Dense(
 
 x = Dropout(0.5)(x)
 
+#rumus 2.6
 output = Dense(
     num_classes,
     activation="softmax"
@@ -172,10 +175,10 @@ model = Model(
 # 5. COMPILE STAGE 1
 # ==========================================================
 
-#loss dan optimzer
+#loss dan optimzer dan rumus 2.1    
 model.compile(
     optimizer=Adam(learning_rate=LR_STAGE1),
-    loss="categorical_crossentropy",
+    loss="categorical_crossentropy", #rumus 2.7
     metrics=["accuracy"]
 )
 
@@ -267,10 +270,10 @@ print(
     sum(1 for layer in model.layers if layer.trainable)
 )
 
-# Compile ulang dengan learning rate lebih kecil
+# Compile ulang dengan learning rate lebih kecil (rumus 2.1)
 model.compile(
     optimizer=Adam(learning_rate=LR_STAGE2),
-    loss="categorical_crossentropy",
+    loss="categorical_crossentropy", #rumus 2.7
     metrics=["accuracy"]
 )
 

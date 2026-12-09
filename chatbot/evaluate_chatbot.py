@@ -1,4 +1,3 @@
-
 import csv
 import os
 import pickle
@@ -26,7 +25,8 @@ MODEL_PATH = BASE_DIR / "model" / "model.keras"
 WORDS_PATH = BASE_DIR / "model" / "words.pkl"
 CLASSES_PATH = BASE_DIR / "model" / "classes.pkl"
 
-CM_PATH = BASE_DIR / "confusion_matrix.png"
+CM_JUMLAH_PATH = BASE_DIR / "confusion_matrix_jumlah.png"
+CM_RECALL_PATH = BASE_DIR / "confusion_matrix_recall.png"
 REPORT_PATH = BASE_DIR / "classification_report.csv"
 WRONG_PATH = BASE_DIR / "prediksi_salah.csv"
 
@@ -116,7 +116,7 @@ def bag_of_words(sentence):
 def predict_intent(sentence):
     """Mengembalikan intent dengan probabilitas softmax tertinggi dan confidence-nya."""
     vector = bag_of_words(sentence)
-    probabilities = model.predict(vector.reshape(1, -1), verbose=0)[0]
+    probabilities = model.predict(vector.reshape(1, -1), verbose=0)[0] #rumus 2.6
     index = int(np.argmax(probabilities))
     return classes[index], float(probabilities[index])
 
@@ -383,9 +383,10 @@ def main():
         confidences.append(confidence)
     print("[OK] Prediksi selesai.")
 
+# rumus 2.8 / 2.12
     accuracy = accuracy_score(y_true, y_pred)
     correct = sum(actual == predicted for actual, predicted in zip(y_true, y_pred))
-    report_dict = classification_report(
+    report_dict = classification_report( #rumus 2.9 - 2.11
         y_true,
         y_pred,
         labels=classes,
@@ -401,11 +402,11 @@ def main():
     print(f"Prediksi benar      : {correct}/{len(X_test)}")
     print(f"Prediksi salah      : {len(X_test) - correct}/{len(X_test)}")
     print(f"Accuracy            : {accuracy * 100:.2f}%")
-    print(f"Macro precision     : {report_dict['macro avg']['precision']:.4f}")
+    print(f"Macro precision     : {report_dict['macro avg']['precision']:.4f}") #rumus 2.13
     print(f"Macro recall        : {report_dict['macro avg']['recall']:.4f}")
     print(f"Macro F1-score      : {report_dict['macro avg']['f1-score']:.4f}")
     print("\nCLASSIFICATION REPORT")
-    print(classification_report(y_true, y_pred, labels=classes, zero_division=0, digits=4))
+    print(classification_report(y_true, y_pred, labels=classes, zero_division=0, digits=4)) #rumus 2.14
 
     # Simpan classification report ke CSV.
     with open(REPORT_PATH, "w", newline="", encoding="utf-8-sig") as file:
@@ -421,8 +422,8 @@ def main():
                     metrics.get("support", ""),
                 ])
 
-    # Confusion matrix: jumlah prediksi dan recall per kelas.
-    cm = confusion_matrix(y_true, y_pred, labels=classes)
+    # Confusion matrix: jumlah prediksi dan recall per kelas. (komponen tp,fp,fn)
+    cm = confusion_matrix(y_true, y_pred, labels=classes) #rumus 2.10
     row_sums = cm.sum(axis=1, keepdims=True)
     cm_recall = np.divide(
         cm,
@@ -431,53 +432,46 @@ def main():
         where=row_sums != 0,
     )
 
-    fig, axes = plt.subplots(1, 2, figsize=(24, 10))
-    fig.suptitle(
-        f"Evaluasi Intent Chatbot - 160 Data Uji | Accuracy: {accuracy * 100:.2f}%",
-        fontsize=15,
-        fontweight="bold",
-        y=1.02,
-    )
-    sns.heatmap(
-        cm,
-        annot=True,
-        fmt="d",
-        cmap="Blues",
-        xticklabels=classes,
-        yticklabels=classes,
-        linewidths=0.3,
-        linecolor="white",
-        annot_kws={"size": 8},
-        ax=axes[0],
-    )
-    axes[0].set_title("Confusion Matrix - Jumlah")
-    axes[0].set_xlabel("Intent Prediksi")
-    axes[0].set_ylabel("Intent Aktual")
+    def simpan_heatmap(data, fmt, cmap, judul, path, vmin=None, vmax=None):
+        """Menyimpan satu confusion matrix sebagai satu gambar terpisah."""
+        fig, ax = plt.subplots(figsize=(12, 10))
+        sns.heatmap(
+            data,
+            annot=True,
+            fmt=fmt,
+            cmap=cmap,
+            vmin=vmin,
+            vmax=vmax,
+            xticklabels=classes,
+            yticklabels=classes,
+            linewidths=0.5,
+            linecolor="white",
+            annot_kws={"size": 11},
+            cbar_kws={"shrink": 0.8},
+            square=True,
+            ax=ax,
+        )
+        ax.set_title(judul, fontsize=15, fontweight="bold", pad=14)
+        ax.set_xlabel("Intent Prediksi", fontsize=13, labelpad=10)
+        ax.set_ylabel("Intent Aktual", fontsize=13, labelpad=10)
+        ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right", fontsize=11)
+        ax.set_yticklabels(ax.get_yticklabels(), rotation=0, fontsize=11)
+        plt.tight_layout()
+        fig.savefig(path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
 
-    sns.heatmap(
-        cm_recall,
-        annot=True,
-        fmt=".2f",
-        cmap="YlGn",
-        vmin=0,
-        vmax=1,
-        xticklabels=classes,
-        yticklabels=classes,
-        linewidths=0.3,
-        linecolor="white",
-        annot_kws={"size": 8},
-        ax=axes[1],
+    # Gambar 1: confusion matrix berisi jumlah prediksi.
+    simpan_heatmap(
+        cm, "d", "Blues",
+        f"Confusion Matrix Chatbot (Jumlah) - Accuracy {accuracy * 100:.2f}%",
+        CM_JUMLAH_PATH,
     )
-    axes[1].set_title("Confusion Matrix - Recall per Intent")
-    axes[1].set_xlabel("Intent Prediksi")
-    axes[1].set_ylabel("Intent Aktual")
-
-    for ax in axes:
-        ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right", fontsize=8)
-        ax.set_yticklabels(ax.get_yticklabels(), rotation=0, fontsize=8)
-    plt.tight_layout()
-    fig.savefig(CM_PATH, dpi=180, bbox_inches="tight")
-    plt.close(fig)
+    # Gambar 2: confusion matrix berisi recall per intent.
+    simpan_heatmap(
+        cm_recall, ".2f", "YlGn",
+        "Confusion Matrix Chatbot (Recall per Intent)",
+        CM_RECALL_PATH, vmin=0, vmax=1,
+    )
 
     # Simpan prediksi salah ke CSV.
     wrong_rows = [
@@ -491,7 +485,8 @@ def main():
         writer.writerows(wrong_rows)
 
     print("\nFILE OUTPUT")
-    print(f"- Confusion matrix      : {CM_PATH}")
+    print(f"- Confusion matrix (jumlah) : {CM_JUMLAH_PATH}")
+    print(f"- Confusion matrix (recall) : {CM_RECALL_PATH}")
     print(f"- Classification report : {REPORT_PATH}")
     print(f"- Prediksi salah        : {WRONG_PATH}")
     print(f"\nJumlah salah prediksi: {len(wrong_rows)}")

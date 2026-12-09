@@ -12,6 +12,7 @@ from nltk.stem import WordNetLemmatizer
 import mysql.connector
 import re
 import datetime
+from urllib.parse import urlencode
 
 
 app = Flask(__name__)
@@ -34,6 +35,46 @@ db = mysql.connector.connect(
     host="localhost", user="root", password="", database="resepin_aja"
 )
 cursor = db.cursor(dictionary=True)
+
+
+# ---------------------
+# Helper URL & pencocokan kata
+# ---------------------
+def resep_url(params=None):
+    """
+    Bangun URL relatif ke halaman pencarian, mis. /resepcari?tgl_masak%5B%5D=cepat
+    - Relatif (tanpa http://localhost:8000) → tetap jalan di 127.0.0.1, domain hosting, dll.
+    - Nilai di-encode dengan benar (spasi, koma, dsb).
+    - Nama parameter SAMA dengan filter di Search.vue → pill filter ikut menyala.
+    """
+    params = [(k, v) for k, v in (params or []) if v not in (None, "", [])]
+    return "/resepcari" + (f"?{urlencode(params, doseq=True)}" if params else "")
+
+
+def has_word(text, words):
+    """True jika salah satu kata muncul sebagai kata utuh (bukan potongan kata).
+    Contoh: 'lama' tidak cocok dengan 'selamat', 'ada' tidak cocok dengan 'padang'."""
+    return any(re.search(rf"\b{re.escape(w)}\b", text) for w in words)
+
+
+def rating_range(min_r, max_r):
+    """min 3, max 5 → ['3','4','5'] (dipakai sebagai rating[] agar pill rating menyala)"""
+    lo, hi = max(0, min(min_r, max_r)), min(5, max(min_r, max_r))
+    return [str(r) for r in range(lo, hi + 1)]
+
+
+def kode_waktu_sekarang():
+    """Sama persis dengan getWaktuConfig() di RecipeController.php"""
+    h = datetime.datetime.now().hour
+    if 5 <= h < 10:
+        return "pagi"
+    if 10 <= h < 15:
+        return "siang"
+    if 15 <= h < 18:
+        return "sore"
+    if 18 <= h < 22:
+        return "malam"
+    return "larut"
 
 
 # ---------------------
@@ -65,6 +106,19 @@ def predict_class(sentence):
 
 
 # ---------------------
+# Kata yang BUKAN nama bahan (supaya "dengan rating tinggi" tidak dianggap bahan)
+# ---------------------
+KATA_BUKAN_BAHAN = [
+    "rating", "bintang", "tinggi", "terendah", "rendah", "ke", "atas", "keatas", "minimal",
+    "terbaik", "terenak", "enak", "terfavorit", "favorit",
+    "cepat", "tercepat", "lama", "terlama", "mudah", "gampang", "praktis", "kilat", "singkat",
+    "resep", "cari", "carikan", "tampilkan", "mau", "dong", "deh", "ya", "tolong",
+    "makanan", "minuman", "ringan", "berat", "snack", "dessert",
+    "rekomendasi", "pagi", "siang", "sore", "malam", "menit",
+]
+
+
+# ---------------------
 # Ekstraksi bahan dari kalimat
 # ---------------------
 def extract_ingredients_from_message(msg):
@@ -89,11 +143,12 @@ def extract_ingredients_from_message(msg):
         "yang",
         "nih",
         "ini",
-    ]
+    ] + KATA_BUKAN_BAHAN
 
     for part in parts:
         words = re.findall(r"[a-zA-Z0-9]+", part)
-        words = [w for w in words if w not in stopwords]
+        # DIUBAH: buang stopword, kata filter (rating, cepat, minuman, ...) dan angka murni
+        words = [w for w in words if w not in stopwords and not w.isdigit()]
 
         if len(words) > 0:
             bahan_list.append(" ".join(words))  # contoh: "bawang putih"
@@ -107,7 +162,7 @@ def extract_ingredients_from_message(msg):
 def cari_resep_dari_bahan(bahan_list):
     bahan_list = [b.strip().lower() for b in bahan_list if b.strip()]
     if not bahan_list:
-        return "http://localhost:8000/resepcari"
+        return resep_url()
 
     exists_clauses = []
     params = []
@@ -143,9 +198,9 @@ def cari_resep_dari_bahan(bahan_list):
 
     if results:
         resep_ids = [str(r["id_resep"]) for r in results]
-        return f"http://localhost:8000/resepcari?ids={','.join(resep_ids)}"
+        return resep_url([("ids", ",".join(resep_ids))])
 
-    return "http://localhost:8000/resepcari?bahan_not_found=1"
+    return resep_url([("cari_bahan", ",".join(bahan_list))])
 
 
 # ---------------------
@@ -158,7 +213,7 @@ def parse_combination_filters(msg):
       - bahan: list of bahan (strings)
       - min_rating: int
       - max_rating: int
-      - sort: 'rating_desc' atau lainnya
+      - sort: 'rating' (rating tertinggi)
     """
     out = {
         "users": [],
@@ -176,8 +231,9 @@ def parse_combination_filters(msg):
         raw = user_match.group(1)
         # split by 'dan', ',', '&'
         users = re.split(r"\s*(?:dan|,|&)\s*", raw)
-        users = [u.strip() for u in users if u.strip()]
-        out["users"] = users
+        # DIUBAH: username = satu kata ("dari fikri11 yang cepat" → "fikri11")
+        users = [u.split()[0] for u in users if u.strip()]
+        out["users"] = [u for u in users if u not in KATA_BUKAN_BAHAN]
 
     # 2) Cari bahan: patterns after 'yang bahannya', 'yang bahannya ayam', 'pakai', 'punya'
     bahan_match = re.search(
@@ -230,219 +286,222 @@ def parse_combination_filters(msg):
         # set minimal rating 4 sebagai default jika belum ada rating
         if not out["min_rating"]:
             out["min_rating"] = 4
-        out["sort"] = "rating_desc"
+        out["sort"] = "rating"
 
     return out
+
+
+# ---------------------
+# Kata kunci (dicocokkan sebagai kata utuh lewat has_word)
+# ---------------------
+KATA_CEPAT = ["tercepat", "cepat", "kilat", "singkat", "praktis", "mudah", "gampang"]
+KATA_LAMA = ["terlama", "lama"]
+KATA_RATING_TINGGI = ["rating tinggi", "bintang tinggi", "terfavorit"]
+KATEGORI_KEYWORDS = {
+    "makanan ringan": "Makanan Ringan",
+    "makanan berat": "Makanan Berat",
+    "minuman": "Minuman",
+    "snack": "Snack",
+    "dessert": "Dessert",
+}
+LABEL_WAKTU = {
+    "pagi": "sarapan pagi",
+    "siang": "makan siang",
+    "sore": "camilan sore",
+    "malam": "makan malam",
+    "larut": "larut malam",
+}
+
+
+def kumpulkan_filter(msg_lower):
+    """
+    Kumpulkan SEMUA filter yang disebut dalam satu kalimat, mis.
+    "minuman yang cepat rating 4 ke atas" → kategori + waktu + rating sekaligus.
+    Nama parameter sama dengan Search.vue sehingga pill filter di halaman ikut aktif.
+    """
+    params, pesan = [], []
+    combo = parse_combination_filters(msg_lower)
+
+    # Pembuat resep
+    for u in combo["users"]:
+        params.append(("user_resep[]", u))
+    if combo["users"]:
+        pesan.append(f"buatan {', '.join(combo['users'])}")
+
+    # Bahan
+    bahan = []
+    for b in combo["bahan"]:
+        bahan.extend(extract_ingredients_from_message(b))
+    if not bahan and has_word(msg_lower, ["bahan", "menggunakan"]) and "rating" not in msg_lower:
+        bahan = extract_ingredients_from_message(msg_lower)
+    if bahan:
+        params.append(("cari_bahan", ",".join(bahan)))
+        pesan.append(f"bahan {', '.join(bahan)}")
+
+    # Rating → dikirim sebagai rating[] supaya pill rating menyala
+    if combo["min_rating"] is not None:
+        max_r = combo["max_rating"] if combo["max_rating"] is not None else 5
+        params += [("rating[]", r) for r in rating_range(combo["min_rating"], max_r)]
+        pesan.append(f"rating {combo['min_rating']}–{max_r} ⭐")
+    elif has_word(msg_lower, KATA_RATING_TINGGI):
+        params += [("rating[]", r) for r in rating_range(3, 5)]
+        combo["sort"] = combo["sort"] or "rating"
+        pesan.append("rating tinggi 🌟")
+    elif "rating terendah" in msg_lower:
+        params += [("rating[]", r) for r in rating_range(0, 2)]
+        pesan.append("rating terendah")
+
+    if combo["sort"]:
+        params.append(("sort", combo["sort"]))
+
+    # Kategori (boleh lebih dari satu)
+    for kw, ktg in KATEGORI_KEYWORDS.items():
+        if kw in msg_lower:
+            params.append(("ktg_masak[]", ktg))
+            pesan.append(f"kategori {ktg}")
+
+    # Waktu masak
+    if has_word(msg_lower, KATA_CEPAT):
+        params.append(("tgl_masak[]", "cepat"))
+        pesan.append("waktu masak cepat (≤30 menit) ⚡")
+        if has_word(msg_lower, ["tercepat"]) and not combo["sort"]:
+            params.append(("sort", "tercepat"))   # DIUBAH: urutkan dari yang paling cepat
+    elif has_word(msg_lower, KATA_LAMA):
+        params.append(("tgl_masak[]", "lama"))
+        pesan.append("waktu masak >30 menit ⏳")
+
+    return params, pesan
+
+
+KATA_REKOMENDASI = ["rekomendasi", "rekomendasikan", "saran", "sarankan", "makan apa", "dimakan", "masak apa"]
+KATA_WAKTU_MAKAN = ["sarapan", "pagi", "siang", "sore", "malam", "larut", "tengah malam"]
+
+
+def deteksi_waktu(msg_lower):
+    """Waktu makan yang disebut; kalau tidak ada → sesuai jam sekarang."""
+    if has_word(msg_lower, ["pagi", "sarapan"]):
+        return "pagi"
+    if has_word(msg_lower, ["siang"]):
+        return "siang"
+    if has_word(msg_lower, ["sore"]):
+        return "sore"
+    if has_word(msg_lower, ["larut", "tengah malam"]):
+        return "larut"
+    if has_word(msg_lower, ["malam"]):
+        return "malam"
+    return kode_waktu_sekarang()
+
+
+def respon_rekomendasi(msg_lower):
+    """
+    Rekomendasi berbasis skor (sama dengan Beranda) + filter tambahan opsional:
+      - kategori  : "rekomendasi minuman pagi"
+      - waktu masak: "rekomendasi malam yang mudah/cepat"
+    """
+    waktu = deteksi_waktu(msg_lower)
+    params = [("rekomendasi", waktu)]
+
+    kategori = []
+    for kw, ktg in KATEGORI_KEYWORDS.items():
+        if kw in msg_lower:
+            params.append(("ktg_masak[]", ktg))
+            kategori.append(ktg.lower())
+
+    durasi = ""
+    if has_word(msg_lower, KATA_CEPAT):
+        params.append(("tgl_masak[]", "cepat"))
+        durasi = " yang cepat & mudah (≤30 menit) ⚡"
+    elif has_word(msg_lower, KATA_LAMA):
+        params.append(("tgl_masak[]", "lama"))
+        durasi = " yang dimasak lebih lama (>30 menit)"
+
+    jenis = " & ".join(kategori) if kategori else "resep"
+    pesan = f"Berikut rekomendasi {jenis} untuk {LABEL_WAKTU[waktu]}{durasi} 🍳"
+    return {"type": "redirect", "message": pesan, "url": resep_url(params)}
+
+
+def jawab_intent(ints, intents_json):
+    """Jawaban teks dari intents.json berdasarkan prediksi model NLP (None jika tidak ada)."""
+    if ints:
+        tag = ints[0]["intent"]
+        for i in intents_json["intents"]:
+            if i["tag"] == tag:
+                return {"type": "text", "message": random.choice(i["responses"])}
+    return None
 
 
 # ---------------------
 # Respon utama chatbot
 # ---------------------
 def get_response(ints, intents_json, user_message):
-    msg_lower = user_message.lower()
+    msg_lower = user_message.lower().strip()
 
     # -----------------------------
-    # 1) Cek kombinasi kompleks dulu (users, bahan, rating, sort)
+    # 0a) Sapaan singkat ("selamat pagi", "halo") → jawab lewat intent, jangan dianggap filter
     # -----------------------------
-    combo = parse_combination_filters(msg_lower)
-    if combo["users"] or combo["bahan"] or combo["min_rating"] or combo["max_rating"]:
-        params = []
-
-        # Users
-        if combo["users"]:
-            for u in combo["users"]:
-                params.append(("user_resep[]", u))
-
-        # Bahan (bersihkan kata 'rating' & angka)
-        if combo["bahan"]:
-    # Bersihkan kata-kata umum & ekstrak bahan utama
-            cleaned_bahan = []
-            for b in combo["bahan"]:
-                extracted = extract_ingredients_from_message(b)
-                if extracted:
-                    cleaned_bahan.extend(extracted)
-            if cleaned_bahan:
-                params.append(("cari_bahan", ",".join(cleaned_bahan)))
-
-        # Rating
-        if combo["min_rating"] is not None:
-            params.append(("min_rating", str(combo["min_rating"])))
-        if combo["max_rating"] is not None:
-            params.append(("max_rating", str(combo["max_rating"])))
-
-        # Sort
-        if combo["sort"]:
-            params.append(("sort", combo["sort"]))
-
-        # Build query
-        query_parts = []
-        for k, v in params:
-            encoded_value = v.replace(" ", "%20")
-            query_parts.append(f"{k}={encoded_value}")
-        query = "&".join(query_parts)
-
-        if not query:
-            return {"type": "text", "message": "Maaf, saya tidak menemukan filter yang valid."}
-
-        return {
-            "type": "redirect",
-            "message": "Menampilkan resep sesuai kombinasi filter kamu... 🍽️",
-            "url": f"http://localhost:8000/resepcari?{query}",
-        }
+    if re.match(r"^(selamat\s+(pagi|siang|sore|malam)|halo|hai|hi|hello|assalamualaikum)\b", msg_lower) \
+            and len(msg_lower.split()) <= 3:
+        jawab = jawab_intent(ints, intents_json)
+        return jawab or {"type": "text", "message": "Halo! Mau masak apa hari ini? 🍳"}
 
     # -----------------------------
-    # 2) Cek rating range spesifik: "rating 2-4"
+    # 0b) Pertanyaan cara pakai / bantuan → jangan dianggap filter
+    #     ("cara pakai deteksi bahan" sebelumnya terbaca sebagai bahan "deteksi")
     # -----------------------------
-    rating_range_match = re.search(r"rating\s*(\d+)\s*-\s*(\d+)", msg_lower)
-    if rating_range_match:
-        start, end = int(rating_range_match.group(1)), int(rating_range_match.group(2))
-        rating_query = "&".join([f"rating[]={r}" for r in range(start, end + 1)])
-        return {
-            "type": "redirect",
-            "message": f"Menampilkan resep dengan rating {start}-{end} ⭐",
-            "url": f"http://localhost:8000/resepcari?{rating_query}",
-        }
-
-    # -----------------------------
-    # 3) Cek rating tinggi / terendah
-    # -----------------------------
-    if any(kw in msg_lower for kw in ["rating tinggi", "terbaik", "bintang tinggi", "terfavorit"]):
-        return {
-            "type": "redirect",
-            "message": "Menampilkan resep dengan rating tinggi (3-5) 🌟",
-            "url": "http://localhost:8000/resepcari?sort=rating_desc&min_rating=3&max_rating=5",
-        }
-
-    if "rating terendah" in msg_lower:
-        return {
-            "type": "redirect",
-            "message": "Menampilkan resep dengan rating terendah (0-2) 🌟",
-            "url": "http://localhost:8000/resepcari?rating_lowest=1",
-        }
-
-    # -----------------------------
-    # 4) Cek bahan yang disebut (pastikan bukan rating)
-    # -----------------------------
-    if any(kw in msg_lower for kw in ["punya", "bahan", "ada", "pakai", "menggunakan"]) and "rating" not in msg_lower:
-        bahan = extract_ingredients_from_message(msg_lower)
-        if bahan:
-            query_bahan = ",".join(bahan)
+    if has_word(msg_lower, ["cara", "bagaimana", "gimana", "bantuan", "fitur", "tutorial"]):
+        if has_word(msg_lower, ["foto", "gambar", "deteksi", "kamera", "scan"]):
             return {
-                "type": "redirect",
-                "message": f"Mencarikan resep dengan bahan: {', '.join(bahan)}...",
-                "url": f"http://localhost:8000/resepcari?cari_bahan={query_bahan}",
+                "type": "text",
+                "message": "Tekan tombol Galeri atau Kamera di bawah, pilih foto bahan (boleh beberapa sekaligus), "
+                           "lalu tekan \"Kirim foto\". Aku akan mengenali bahannya — kamu bisa hapus yang keliru, "
+                           "lalu tekan \"Cari resep\". 📷",
             }
+        jawab = jawab_intent(ints, intents_json)
+        if jawab:
+            return jawab
 
     # -----------------------------
-    # 5) Cek kategori (minuman, snack, dessert, dll)
+    # 1) Rekomendasi eksplisit ("rekomendasi malam yang mudah", "rekomendasi dong")
+    #    DIUBAH: dicek lebih dulu, dan boleh digabung kategori + waktu masak
     # -----------------------------
-    kategori_keywords = {
-        "makanan ringan": "Makanan Ringan",
-        "makanan berat": "Makanan Berat",
-        "minuman": "Minuman",
-        "snack": "Snack",
-        "dessert": "Dessert",
-    }
-    for kw, ktg in kategori_keywords.items():
-        if kw in msg_lower:
-            return {
-                "type": "redirect",
-                "message": f"Menampilkan resep kategori {ktg} 🍽️",
-                "url": f"http://localhost:8000/resepcari?ktg_masak[]={ktg}",
-            }
+    if has_word(msg_lower, KATA_REKOMENDASI):
+        return respon_rekomendasi(msg_lower)
 
     # -----------------------------
-    # 6) Cek waktu memasak tercepat / terlama
+    # 2) Filter (pembuat, bahan, rating, kategori, waktu masak) — bisa dikombinasikan
     # -----------------------------
-    if any(kw in msg_lower for kw in ["tercepat", "waktu cepat", "masak cepat", "cepat"]):
+    params, pesan = kumpulkan_filter(msg_lower)
+    if params:
         return {
             "type": "redirect",
-            "message": "Menampilkan resep dengan waktu memasak tercepat (0-15 menit) ⏱️",
-            "url": "http://localhost:8000/resepcari?tgl_masak[]=cepat",
-        }
-
-    if any(kw in msg_lower for kw in ["terlama", "lama", "waktu lama", "masak lama"]):
-        return {
-            "type": "redirect",
-            "message": "Menampilkan resep dengan waktu memasak terlama (>15 menit) ⏳",
-            "url": "http://localhost:8000/resepcari?tgl_masak[]=lama",
+            "message": "Menampilkan resep: " + " · ".join(pesan),
+            "url": resep_url(params),
         }
 
     # -----------------------------
-    # 7) Cek rekomendasi (pagi, malam, mudah, random)
+    # 3) Hanya menyebut waktu makan ("resep sarapan", "makan malam apa")
     # -----------------------------
-    if any(kw in msg_lower for kw in ["rekomendasi", "saran", "makan apa", "dimakan", "siang", "malam", "pagi"]):
-        current_hour = datetime.datetime.now().hour
-        if "pagi" in msg_lower:
-            waktu = "pagi"
-        elif "siang" in msg_lower:
-            waktu = "siang"
-        elif "sore" in msg_lower:
-            waktu = "sore"
-        elif "malam" in msg_lower:
-            waktu = "malam"
-        else:
-            if 5 <= current_hour < 7:
-                waktu = "pagi"
-            elif 11 <= current_hour < 15:
-                waktu = "siang"
-            elif 15 <= current_hour < 18:
-                waktu = "sore"
-            else:
-                waktu = "malam"
-
-        if "mudah" in msg_lower or "gampang" in msg_lower:
-            cursor.execute(
-                """
-                SELECT r.id_resep, r.judul
-                FROM resep r
-                JOIN bahan_resep br ON r.id_resep = br.id_resep
-                WHERE r.wkt_masak <= 15
-                AND (r.ktg_masak LIKE %s)
-                GROUP BY r.id_resep
-                HAVING COUNT(br.id_bahan) <= 4
-                ORDER BY RAND()
-                LIMIT 3
-                """,
-                (f"%{waktu}%",),
-            )
-        else:
-            cursor.execute("SELECT id_resep, judul FROM resep ORDER BY RAND() LIMIT 3")
-
-        results = cursor.fetchall()
-        if results:
-            resep_ids = ",".join([str(r["id_resep"]) for r in results])
-        else:
-            cursor.execute("SELECT id_resep FROM resep ORDER BY RAND() LIMIT 3")
-            fallback = cursor.fetchall()
-            resep_ids = ",".join([str(r["id_resep"]) for r in fallback])
-
-        return {
-            "type": "redirect",
-            "message": f"Berikut rekomendasi resep {waktu} 🍳",
-            "url": f"http://localhost:8000/resepcari?ids={resep_ids}",
-        }
+    if has_word(msg_lower, KATA_WAKTU_MAKAN):
+        return respon_rekomendasi(msg_lower)
 
     # -----------------------------
-    # 8) Nama resep spesifik
+    # 4) Nama resep spesifik
     # -----------------------------
-    resep_match = re.search(r"(?:aku mau resep|resep|punya resep|resep buatan)\s+(.+)", msg_lower)
+    resep_match = re.search(r"(?:aku mau resep|punya resep|resep buatan|resep)\s+(.+)", msg_lower)
     if resep_match:
         nama_resep = resep_match.group(1).strip()
         return {
             "type": "redirect",
             "message": f"Menampilkan resep '{nama_resep}'...",
-            "url": f"http://localhost:8000/resepcari?cari_resep={nama_resep}",
+            "url": resep_url([("cari_resep", nama_resep)]),
         }
 
     # -----------------------------
-    # 9) NLP fallback
+    # 5) NLP fallback (intents.json)
     # -----------------------------
-    if ints:
-        tag = ints[0]["intent"]
-        for i in intents_json["intents"]:
-            if i["tag"] == tag:
-                return {"type": "text", "message": random.choice(i["responses"])}
+    jawab = jawab_intent(ints, intents_json)
+    if jawab:
+        return jawab
 
     # Default
     return {"type": "text", "message": "Maaf, saya tidak mengerti maksud Anda."}

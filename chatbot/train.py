@@ -182,6 +182,7 @@ training = []
 for tokens, tag in documents:
     token_set = set(tokens)
 
+# bag of words , dijelaskan, bukan rumus bernomor
     bag = [
         1 if word in token_set else 0
         for word in words
@@ -213,7 +214,7 @@ if len(train_x) < 2:
 # 5. MEMBANGUN MODEL ANN
 # ==================================================
 
-#Arsitektur
+#Arsitektur rumus 2.15 , rumus 2.3 dan rumus 2.6
 model = Sequential([
     Input(shape=(len(words),)),
     Dense(128, activation="relu"),
@@ -223,7 +224,7 @@ model = Sequential([
     Dense(len(classes), activation="softmax")
 ])
 
-#Optimizer
+#Optimizer (rumus 2.1)
 optimizer = SGD(
     learning_rate=0.01,
     momentum=0.9,
@@ -233,7 +234,7 @@ optimizer = SGD(
 #Loss Function
 model.compile(
     optimizer=optimizer,
-    loss="categorical_crossentropy",
+    loss="categorical_crossentropy", #rumus 2.7
     metrics=["accuracy"]
 )
 
